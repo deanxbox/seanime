@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"seanime/internal/database/db_bridge"
 	"seanime/internal/debrid/debrid"
+	"seanime/internal/debrid/realdebrid"
 	"seanime/internal/directstream"
 	"seanime/internal/events"
 	hibiketorrent "seanime/internal/extension/hibike/torrent"
 	"seanime/internal/hook"
 	"seanime/internal/library/playbackmanager"
+	"seanime/internal/torrents/autoselect"
 	"seanime/internal/util"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,7 +87,25 @@ const (
 	PlaybackTypeExternalPlayer StreamPlaybackType = "externalPlayerLink"
 )
 
-// startStream is called by the client to start streaming a torrent
+func releaseKey(t *hibiketorrent.AnimeTorrent) string {
+	if t.InfoHash != "" {
+		return strings.ToLower(t.InfoHash)
+	}
+	return t.Provider + ":" + t.Link + ":" + t.Name
+}
+
+func retryBlocked(err error, t *hibiketorrent.AnimeTorrent, rejected map[string]bool) bool {
+	if t == nil || !errors.Is(err, realdebrid.ErrFileBlocked) || len(rejected) >= autoselect.MaxFallbackCandidates {
+		return false
+	}
+	key := releaseKey(t)
+	if rejected[key] {
+		return false
+	}
+	rejected[key] = true
+	return true
+}
+
 func (s *StreamManager) startStream(ctx context.Context, opts *StartStreamOptions) (err error) {
 	defer util.HandlePanicInModuleWithError("debrid/client/StartStream", &err)
 
@@ -141,107 +162,94 @@ func (s *StreamManager) startStream(ctx context.Context, opts *StartStreamOption
 	selectedTorrent := opts.Torrent
 	fileId := opts.FileId
 	filepath := ""
+	batchFiles := opts.BatchEpisodeFiles
+	rejected := make(map[string]bool)
+	var torrentItemId string
+	if !opts.AutoSelect && selectedTorrent != nil && selectedTorrent.InfoHash != "" && !s.repository.settings.ShowBlocked {
+		blocked := s.repository.BlockedTorrents(provider.GetSettings().ID, []string{selectedTorrent.InfoHash})
+		if blocked[releaseKey(selectedTorrent)] {
+			rejected[releaseKey(selectedTorrent)] = true
+		}
+	}
 
-	if opts.AutoSelect {
-
-		s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
-			Status:      StreamStatusDownloading,
-			TorrentName: "-",
-			Message:     "Selecting best torrent...",
-		})
-
-		pt, err := s.repository.findBestTorrent(ctx, provider, media, opts.EpisodeNumber)
-		if err != nil {
-			if opts.PlaybackType == PlaybackTypeNativePlayer {
-				s.repository.directStreamManager.AbortOpen(opts.ClientId, err)
+	// A different release must never inherit the original batch's file IDs or indexes.
+	prepare := func(ctx context.Context) error {
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if opts.PlaybackType == PlaybackTypeNativePlayer && !s.repository.directStreamManager.IsOpenActive(opts.ClientId) {
+				return context.Canceled
+			}
+			var pt *playbackTorrent
+			var err error
+			switch {
+			case opts.AutoSelect || len(rejected) > 0:
+				batchFiles = nil
+				s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
+					Status: StreamStatusDownloading, TorrentName: "-", Message: "Selecting best available torrent...",
+				})
+				pt, err = s.repository.findBestTorrent(ctx, provider, media, episodeNumber, rejected)
+				if err != nil {
+					return fmt.Errorf("failed to select an available release: %w", err)
+				}
+			case selectedTorrent == nil:
+				return fmt.Errorf("no torrent provided")
+			case fileId == "":
+				s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
+					Status: StreamStatusDownloading, TorrentName: selectedTorrent.Name, Message: "Analyzing selected torrent...",
+				})
+				pt, err = s.repository.findBestTorrentFromManualSelection(provider, selectedTorrent, media, episodeNumber, opts.FileIndex)
+				if retryBlocked(err, selectedTorrent, rejected) {
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("failed to analyze torrent: %w", err)
+				}
+			}
+			if pt != nil {
+				selectedTorrent, fileId, filepath = pt.torrent, pt.fileId, pt.filepath
+			}
+			if selectedTorrent == nil {
+				return fmt.Errorf("no torrent provided")
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if opts.PlaybackType == PlaybackTypeNativePlayer && !s.repository.directStreamManager.IsOpenActive(opts.ClientId) {
+				return context.Canceled
 			}
 			s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
-				Status:      StreamStatusFailed,
-				TorrentName: "-",
-				Message:     fmt.Sprintf("Failed to select best torrent, %v", err),
+				Status: StreamStatusDownloading, TorrentName: selectedTorrent.Name, Message: "Adding torrent...",
 			})
-			s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
-			return fmt.Errorf("debridstream: Failed to start stream: %w", err)
-		}
-		selectedTorrent = pt.torrent
-		fileId = pt.fileId
-		filepath = pt.filepath
-	} else {
-		// Manual selection
-		if selectedTorrent == nil {
-			s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
-			return fmt.Errorf("debridstream: Failed to start stream, no torrent provided")
-		}
-
-		s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
-			Status:      StreamStatusDownloading,
-			TorrentName: selectedTorrent.Name,
-			Message:     "Analyzing selected torrent...",
-		})
-
-		// If no fileId is provided, we need to analyze the torrent to find the correct file
-		if fileId == "" {
-			var chosenFileIndex *int
-			if opts.FileIndex != nil {
-				chosenFileIndex = opts.FileIndex
+			torrentItemId, err = provider.AddTorrent(debrid.AddTorrentOptions{
+				MagnetLink: selectedTorrent.MagnetLink, InfoHash: selectedTorrent.InfoHash, SelectFileId: fileId,
+			})
+			if retryBlocked(err, selectedTorrent, rejected) {
+				continue
 			}
-			pt, err := s.repository.findBestTorrentFromManualSelection(provider, selectedTorrent, media, opts.EpisodeNumber, chosenFileIndex)
 			if err != nil {
-				if opts.PlaybackType == PlaybackTypeNativePlayer {
-					s.repository.directStreamManager.AbortOpen(opts.ClientId, err)
-				}
-				s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
-					Status:      StreamStatusFailed,
-					TorrentName: selectedTorrent.Name,
-					Message:     fmt.Sprintf("Failed to analyze torrent, %v", err),
-				})
-				s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
-				return fmt.Errorf("debridstream: Failed to analyze torrent: %w", err)
+				return fmt.Errorf("failed to add torrent: %w", err)
 			}
-			selectedTorrent = pt.torrent
-			fileId = pt.fileId
-			filepath = pt.filepath
+			time.Sleep(150 * time.Millisecond)
+			s.currentTorrentItemId = torrentItemId
+			return nil
 		}
 	}
-
-	if selectedTorrent == nil {
+	if err := prepare(ctx); err != nil {
+		s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
 		if opts.PlaybackType == PlaybackTypeNativePlayer {
-			s.repository.directStreamManager.AbortOpen(opts.ClientId, fmt.Errorf("debridstream: Failed to start stream, no torrent provided"))
+			s.repository.directStreamManager.AbortOpen(opts.ClientId, err)
 		}
-		s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
-		return fmt.Errorf("debridstream: Failed to start stream, no torrent provided")
-	}
-	if opts.PlaybackType == PlaybackTypeNativePlayer && !s.repository.directStreamManager.IsOpenActive(opts.ClientId) {
-		s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
-		return nil
-	}
-
-	s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
-		Status:      StreamStatusDownloading,
-		TorrentName: selectedTorrent.Name,
-		Message:     "Adding torrent...",
-	})
-
-	// Add the torrent to the debrid service
-	torrentItemId, err := provider.AddTorrent(debrid.AddTorrentOptions{
-		MagnetLink:   selectedTorrent.MagnetLink,
-		InfoHash:     selectedTorrent.InfoHash,
-		SelectFileId: fileId, // RD-only, download only the selected file
-	})
-	if err != nil {
 		s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
-			Status:      StreamStatusFailed,
-			TorrentName: selectedTorrent.Name,
-			Message:     fmt.Sprintf("Failed to add torrent, %v", err),
+			Status: StreamStatusFailed, TorrentName: "-", Message: err.Error(),
 		})
-		s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
-		return fmt.Errorf("debridstream: Failed to add torrent: %w", err)
+		return fmt.Errorf("debridstream: Failed to start stream: %w", err)
 	}
-
-	time.Sleep(150 * time.Millisecond)
-
-	// Save the current torrent item id
-	s.currentTorrentItemId = torrentItemId
+	initialName := selectedTorrent.Name
 	ctx, cancelCtx := context.WithCancel(context.Background())
 	s.downloadCtxCancelFunc = cancelCtx
 
@@ -260,13 +268,7 @@ func (s *StreamManager) startStream(ctx context.Context, opts *StartStreamOption
 			s.repository.wsEventManager.SendEvent(events.HideIndefiniteLoader, "debridstream")
 		}()
 
-		defer func() {
-			// Cancel the context
-			if s.downloadCtxCancelFunc != nil {
-				s.downloadCtxCancelFunc()
-				s.downloadCtxCancelFunc = nil
-			}
-		}()
+		defer cancelCtx()
 
 		s.repository.logger.Debug().Msg("debridstream: Listening to torrent status")
 
@@ -296,14 +298,20 @@ func (s *StreamManager) startStream(ctx context.Context, opts *StartStreamOption
 
 		// Await the stream URL
 		// For Torbox, this will wait until the entire torrent is downloaded
-		streamUrl, err := provider.GetTorrentStreamUrl(ctx, debrid.StreamTorrentOptions{
-			ID:     torrentItemId,
-			FileId: fileId,
-		}, itemCh)
-
-		go func() {
-			close(itemCh)
-		}()
+		var streamUrl string
+		var err error
+		for {
+			streamUrl, err = provider.GetTorrentStreamUrl(ctx, debrid.StreamTorrentOptions{
+				ID: torrentItemId, FileId: fileId,
+			}, itemCh)
+			if ctx.Err() != nil || !retryBlocked(err, selectedTorrent, rejected) {
+				break
+			}
+			if err = prepare(ctx); err != nil {
+				break
+			}
+		}
+		close(itemCh)
 
 		if ctx.Err() != nil {
 			s.repository.logger.Debug().Msg("debridstream: Context cancelled, stopping stream")
@@ -318,6 +326,9 @@ func (s *StreamManager) startStream(ctx context.Context, opts *StartStreamOption
 		if err != nil {
 			s.repository.logger.Err(err).Msg("debridstream: Failed to get stream URL")
 			if !errors.Is(err, context.Canceled) {
+				if opts.PlaybackType == PlaybackTypeNativePlayer {
+					s.repository.directStreamManager.AbortOpen(opts.ClientId, err)
+				}
 				s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
 					Status:      StreamStatusFailed,
 					TorrentName: selectedTorrent.Name,
@@ -556,7 +567,7 @@ func (s *StreamManager) startStream(ctx context.Context, opts *StartStreamOption
 			defer util.HandlePanicInModuleThen("debridstream/AddBatchHistory", func() {})
 
 			if selectedTorrent.IsBatch {
-				_ = db_bridge.InsertTorrentstreamHistory(s.repository.db, media.GetID(), selectedTorrent, opts.BatchEpisodeFiles)
+				_ = db_bridge.InsertTorrentstreamHistory(s.repository.db, media.GetID(), selectedTorrent, batchFiles)
 
 				s.repository.wsEventManager.SendEvent(events.InvalidateQueries, []string{events.GetTorrentstreamBatchHistoryEndpoint})
 			}
@@ -565,7 +576,7 @@ func (s *StreamManager) startStream(ctx context.Context, opts *StartStreamOption
 
 	s.repository.wsEventManager.SendEvent(events.DebridStreamState, StreamState{
 		Status:      StreamStatusStarted,
-		TorrentName: selectedTorrent.Name,
+		TorrentName: initialName,
 		Message:     "Stream started",
 	})
 	s.repository.logger.Info().Msg("debridstream: Stream started")

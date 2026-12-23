@@ -12,6 +12,7 @@ import (
 	"seanime/internal/torrents/autoselect"
 	"seanime/internal/util"
 	"strconv"
+	"strings"
 
 	"github.com/samber/lo"
 )
@@ -24,7 +25,7 @@ type (
 	}
 )
 
-func (r *Repository) findBestTorrent(ctx context.Context, provider debrid.Provider, media *anilist.CompleteAnime, episodeNumber int) (ret *playbackTorrent, err error) {
+func (r *Repository) findBestTorrent(ctx context.Context, provider debrid.Provider, media *anilist.CompleteAnime, episodeNumber int, rejected map[string]bool) (ret *playbackTorrent, err error) {
 
 	defer util.HandlePanicInModuleWithError("debridstream/findBestTorrent", &err)
 
@@ -56,18 +57,12 @@ func (r *Repository) findBestTorrent(ctx context.Context, provider debrid.Provid
 			}
 		}
 
+		id := provider.GetSettings().ID
+		blocked := r.BlockedTorrents(id, hashes)
+		cachedOnly := r.settings.CachedOnly && (id == "torbox" || id == "premiumize")
 		instantAvail := provider.GetInstantAvailability(hashes)
 
-		result := make([]*autoselect.TorrentWithCacheStatus, 0, len(torrents))
-		for _, t := range torrents {
-			_, isCached := instantAvail[t.InfoHash]
-			result = append(result, &autoselect.TorrentWithCacheStatus{
-				Torrent:  t,
-				IsCached: isCached,
-			})
-		}
-
-		return result
+		return filterDebridCandidates(torrents, blocked, rejected, instantAvail, cachedOnly)
 	}
 
 	result, err := r.autoSelect.FindBestTorrent(
@@ -194,4 +189,26 @@ func (r *Repository) findBestTorrentFromManualSelection(provider debrid.Provider
 	r.logger.Debug().Msgf("debridstream: Selected torrent %s", t.Name)
 
 	return &playbackTorrent{torrent: t, fileId: tFile.ID, filepath: tFile.Path}, nil
+}
+
+func filterDebridCandidates(torrents []*hibiketorrent.AnimeTorrent, blocked, rejected map[string]bool, instantAvail map[string]debrid.TorrentItemInstantAvailability, cachedOnly bool) []*autoselect.TorrentWithCacheStatus {
+	result := make([]*autoselect.TorrentWithCacheStatus, 0, len(torrents))
+	for _, t := range torrents {
+		if blocked[strings.ToLower(t.InfoHash)] || rejected[releaseKey(t)] {
+			continue
+		}
+		_, isCached := instantAvail[t.InfoHash]
+		if !isCached {
+			_, isCached = instantAvail[strings.ToLower(t.InfoHash)]
+		}
+		if cachedOnly && !isCached {
+			continue
+		}
+		result = append(result, &autoselect.TorrentWithCacheStatus{
+			Torrent:  t,
+			IsCached: isCached,
+		})
+	}
+
+	return result
 }

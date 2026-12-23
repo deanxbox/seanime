@@ -21,6 +21,8 @@ const debridSettingsSchema = defineSchema(({ z }) => z.object({
     provider: z.string().default(""),
     apiKey: z.string().optional().default(""),
     includeDebridStreamInLibrary: z.boolean().default(false),
+    showBlocked: z.boolean().default(false),
+    cachedOnly: z.boolean().default(false),
     streamAutoSelect: z.boolean().default(false),
     streamPreferredResolution: z.string(),
 }))
@@ -127,6 +129,8 @@ export function DebridSettings(props: DebridSettingsProps) {
                     provider: settings?.provider || "-",
                     apiKey: settings?.apiKey,
                     includeDebridStreamInLibrary: settings?.includeDebridStreamInLibrary,
+                    showBlocked: settings?.showBlocked ?? false,
+                    cachedOnly: settings?.cachedOnly ?? false,
                     streamAutoSelect: settings?.streamAutoSelect ?? false,
                     streamPreferredResolution: settings?.streamPreferredResolution || "-",
                 }}
@@ -187,6 +191,27 @@ export function DebridSettings(props: DebridSettingsProps) {
                                 help="Show currently watching streaming titles in your anime lists."
                             />
                         </SettingsCard>
+
+                        {selectedProvider === "realdebrid" && (
+                            <SettingsCard title="Torrent selection">
+                                <Field.Switch
+                                    side="right"
+                                    name="showBlocked"
+                                    label="Show blocked torrents"
+                                    help="Show releases rejected by Real-Debrid in the past 30 days. Auto-select still skips them."
+                                />
+                            </SettingsCard>
+                        )}
+                        {(selectedProvider === "torbox" || selectedProvider === "premiumize") && (
+                            <SettingsCard title="Torrent selection">
+                                <Field.Switch
+                                    side="right"
+                                    name="cachedOnly"
+                                    label="Cached torrents only"
+                                    help="Only show and auto-select releases confirmed cached. If the cache check fails, results may be empty."
+                                />
+                            </SettingsCard>
+                        )}
 
                         <SettingsCard title="Auto-select">
                             <Field.Switch

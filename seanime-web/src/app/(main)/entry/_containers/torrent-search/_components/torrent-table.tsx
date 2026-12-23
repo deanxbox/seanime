@@ -32,6 +32,7 @@ type TorrentTable = {
     isLoading: boolean
     isFetching: boolean
     onToggleTorrent: (t: HibikeTorrent_AnimeTorrent) => void
+    blocked?: Record<string, boolean>
     debridInstantAvailability: Record<string, Debrid_TorrentItemInstantAvailability>
     animeMetadata: Metadata_AnimeMetadata | undefined
     torrentMetadata: Record<string, Torrent_TorrentMetadata> | undefined
@@ -53,6 +54,7 @@ export const TorrentTable = memo((
         isFetching,
         isLoading,
         onToggleTorrent,
+        blocked,
         debridInstantAvailability,
         animeMetadata,
         torrentMetadata,
@@ -137,6 +139,7 @@ export const TorrentTable = memo((
                                         metadata={torrentMetadata?.[torrent.infoHash!]?.metadata}
                                         media={entry?.media}
                                         episode={undefined}
+                                        debridBlocked={blocked?.[torrent.infoHash?.toLowerCase() ?? ""]}
                                         debridCached={((type === "download" || type === "debridstream-select" || type === "debridstream-select-file") && !!torrent.infoHash && !!debridInstantAvailability[torrent.infoHash])}
                                         isSelected={selectedTorrents.findIndex(n => n.infoHash === torrent!.infoHash) !== -1}
                                         onClick={() => onToggleTorrent(torrent!)}

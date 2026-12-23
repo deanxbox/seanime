@@ -165,6 +165,7 @@ func TestQueryHTTPFailures(t *testing.T) {
 		want   string
 	}{
 		{"blocked", 451, `{"error":"infringing_file","error_code":35}`, "infringing_file"},
+		{"numeric block", 403, `{"error":"infringing_file","error_code":35}`, "infringing_file"},
 		{"blocked empty body", 451, "", "choose a different release"},
 		{"blocked HTML", 451, "<html>Unavailable</html>", "451"},
 		{"error without numeric code", 403, `{"error":"permission_denied"}`, "permission_denied"},
@@ -173,11 +174,17 @@ func TestQueryHTTPFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _ := newTestProvider(t, tc.status, tc.body)
-			_, err := p.addMagnet("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
+			var blocked string
+			p.onBlocked = func(hash string) { blocked = hash }
+			_, err := p.addMagnet("magnet:?xt=urn%3Abtih%3A0123456789ABCDEF0123456789abcdef01234567")
+			wantBlock := tc.status == 451 || tc.name == "numeric block"
+			if wantBlock && blocked != "0123456789abcdef0123456789abcdef01234567" || !wantBlock && blocked != "" {
+				t.Fatalf("unexpected blocked hash: %q", blocked)
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
 			}
-			if errors.Is(err, errFileBlocked) != (tc.status == 451) {
+			if errors.Is(err, ErrFileBlocked) != wantBlock {
 				t.Fatalf("blocked classification = %v, status = %d", err, tc.status)
 			}
 		})
@@ -229,7 +236,7 @@ func TestStreamLinkErrors(t *testing.T) {
 			defer cancel()
 			stream, err := p.GetTorrentStreamUrl(ctx, debrid.StreamTorrentOptions{ID: "ABC", FileId: "1"}, nil)
 			if tc.blockedPath != "" {
-				if !errors.Is(err, errFileBlocked) || stream != "" {
+				if !errors.Is(err, ErrFileBlocked) || stream != "" {
 					t.Fatalf("stream = %q, error = %v; want immediate blocked error", stream, err)
 				}
 			} else if err != nil || stream != "https://example.com/ep16.mkv" {

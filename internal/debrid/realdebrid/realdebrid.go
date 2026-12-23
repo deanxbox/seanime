@@ -22,14 +22,15 @@ import (
 	"github.com/samber/mo"
 )
 
-var errFileBlocked = errors.New("Real-Debrid blocked this torrent or file; choose a different release")
+var ErrFileBlocked = errors.New("Real-Debrid blocked this torrent or file; choose a different release")
 
 type (
 	RealDebrid struct {
-		baseUrl string
-		apiKey  mo.Option[string]
-		client  *http.Client
-		logger  *zerolog.Logger
+		onBlocked func(string)
+		baseUrl   string
+		apiKey    mo.Option[string]
+		client    *http.Client
+		logger    *zerolog.Logger
 	}
 
 	ErrorResponse struct {
@@ -89,10 +90,11 @@ type (
 	}
 )
 
-func NewRealDebrid(logger *zerolog.Logger) debrid.Provider {
+func NewRealDebrid(logger *zerolog.Logger, onBlocked func(string)) debrid.Provider {
 	return &RealDebrid{
-		baseUrl: "https://api.real-debrid.com/rest/1.0",
-		apiKey:  mo.None[string](),
+		onBlocked: onBlocked,
+		baseUrl:   "https://api.real-debrid.com/rest/1.0",
+		apiKey:    mo.None[string](),
 		client: &http.Client{
 			Timeout: time.Second * 10,
 		},
@@ -146,8 +148,8 @@ func (t *RealDebrid) doQuery(method, uri string, body io.Reader, contentType str
 		var errResp ErrorResponse
 		_ = json.Unmarshal(content, &errResp)
 		details := cmp.Or(errResp.ErrorDetails, errResp.Error, http.StatusText(resp.StatusCode))
-		if resp.StatusCode == http.StatusUnavailableForLegalReasons {
-			return nil, fmt.Errorf("%w (HTTP %s, %s, code %d)", errFileBlocked, resp.Status, details, errResp.ErrorCode)
+		if resp.StatusCode == http.StatusUnavailableForLegalReasons || errResp.ErrorCode == 35 {
+			return nil, fmt.Errorf("%w (HTTP %s, %s, code %d)", ErrFileBlocked, resp.Status, details, errResp.ErrorCode)
 		}
 
 		return nil, fmt.Errorf("failed to query API: %s, %s (code %d)", resp.Status, details, errResp.ErrorCode)
@@ -334,7 +336,7 @@ func (t *RealDebrid) GetTorrentStreamUrl(ctx context.Context, opts debrid.Stream
 		checkTorrentReady := func() (string, bool, bool, error) {
 			ti, _err := t.getTorrentInfo(opts.ID)
 			if _err != nil {
-				if errors.Is(_err, errFileBlocked) {
+				if errors.Is(_err, ErrFileBlocked) {
 					return "", false, false, _err
 				}
 				errRetries++
@@ -387,7 +389,7 @@ func (t *RealDebrid) GetTorrentStreamUrl(ctx context.Context, opts debrid.Stream
 						resp, _err := t.unrestrictLink(ti.Links[idx])
 						if _err != nil {
 							t.logger.Error().Err(_err).Msg("realdebrid: Failed to get download URL")
-							if errors.Is(_err, errFileBlocked) {
+							if errors.Is(_err, ErrFileBlocked) {
 								return "", true, false, _err
 							}
 							return "", true, false, nil
@@ -636,6 +638,17 @@ func (t *RealDebrid) addMagnet(magnet string) (ret *addMagnetResponse, err error
 	values := url.Values{"magnet": []string{magnet}}
 	resp, err := t.doQuery("POST", t.baseUrl+"/torrents/addMagnet", strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
 	if err != nil {
+		// Only a rejected magnet identifies a blocked release; a single blocked file need not invalidate a batch.
+		if errors.Is(err, ErrFileBlocked) && t.onBlocked != nil {
+			if u, parseErr := url.Parse(magnet); parseErr == nil {
+				for _, xt := range u.Query()["xt"] {
+					if hash, ok := strings.CutPrefix(strings.ToLower(xt), "urn:btih:"); ok {
+						t.onBlocked(hash)
+						break
+					}
+				}
+			}
+		}
 		t.logger.Error().Err(err).Msg("realdebrid: Failed to add torrent")
 		return nil, fmt.Errorf("realdebrid: Failed to add torrent: %w", err)
 	}

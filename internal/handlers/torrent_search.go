@@ -42,7 +42,7 @@ func (h *Handler) HandleSearchTorrent(c echo.Context) error {
 		return h.RespondWithError(c, err)
 	}
 
-	data, err := h.App.TorrentRepository.SearchAnime(c.Request().Context(), torrent.AnimeSearchOptions{
+	search, err := h.App.TorrentRepository.SearchAnime(c.Request().Context(), torrent.AnimeSearchOptions{
 		Provider:                b.Provider,
 		Type:                    torrent.AnimeSearchType(b.Type),
 		Media:                   &b.Media,
@@ -60,6 +60,7 @@ func (h *Handler) HandleSearchTorrent(c echo.Context) error {
 	//
 	// Debrid torrent instant availability
 	//
+	data := *search
 	if h.App.SecondarySettings.Debrid.Enabled {
 		hashes := make([]string, 0)
 		for _, t := range data.Torrents {
@@ -68,16 +69,16 @@ func (h *Handler) HandleSearchTorrent(c echo.Context) error {
 			}
 			hashes = append(hashes, t.InfoHash)
 		}
-		hashesKey := strings.Join(hashes, ",")
-		var found bool
-		data.DebridInstantAvailability, found = debridInstantAvailabilityCache.Get(hashesKey)
-		if !found {
-			provider, err := h.App.DebridClientRepository.GetProvider()
-			if err == nil {
-				instantAvail := provider.GetInstantAvailability(hashes)
-				data.DebridInstantAvailability = instantAvail
+		if provider, err := h.App.DebridClientRepository.GetProvider(); err == nil {
+			id := provider.GetSettings().ID
+			data.DebridBlocked = h.App.DebridClientRepository.BlockedTorrents(id, hashes)
+			hashesKey := id + ":" + strings.Join(hashes, ",")
+			instantAvail, found := debridInstantAvailabilityCache.Get(hashesKey)
+			if !found {
+				instantAvail = provider.GetInstantAvailability(hashes)
 				debridInstantAvailabilityCache.Set(hashesKey, instantAvail)
 			}
+			data.DebridInstantAvailability = instantAvail
 		}
 	}
 

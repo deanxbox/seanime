@@ -69,9 +69,10 @@ type (
 
 	// SearchData is the struct returned by NewSmartSearch
 	SearchData struct {
-		Torrents                  []*hibiketorrent.AnimeTorrent                    `json:"torrents"`                  // Torrents found
-		Previews                  []*Preview                                       `json:"previews"`                  // TorrentPreview for each torrent
-		TorrentMetadata           map[string]*TorrentMetadata                      `json:"torrentMetadata"`           // Torrent metadata
+		Torrents                  []*hibiketorrent.AnimeTorrent                    `json:"torrents"`        // Torrents found
+		Previews                  []*Preview                                       `json:"previews"`        // TorrentPreview for each torrent
+		TorrentMetadata           map[string]*TorrentMetadata                      `json:"torrentMetadata"` // Torrent metadata
+		DebridBlocked             map[string]bool                                  `json:"debridBlocked,omitempty"`
 		DebridInstantAvailability map[string]debrid.TorrentItemInstantAvailability `json:"debridInstantAvailability"` // Debrid instant availability
 		AnimeMetadata             *metadata.AnimeMetadata                          `json:"animeMetadata"`             // Animap media
 		IncludedSpecialProviders  []string                                         `json:"includedSpecialProviders"`

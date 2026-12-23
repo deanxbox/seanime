@@ -2093,6 +2093,8 @@ declare namespace $ui {
         apiKey: string
         includeDebridStreamInLibrary: boolean
         streamAutoSelect: boolean
+        showBlocked: boolean
+        cachedOnly: boolean
         streamPreferredResolution: string
     }
 

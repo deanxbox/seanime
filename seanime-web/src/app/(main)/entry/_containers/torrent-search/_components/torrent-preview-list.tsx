@@ -24,6 +24,7 @@ import React from "react"
 type TorrentPreviewList = {
     entry: Anime_Entry
     previews: Torrent_Preview[]
+    blocked?: Record<string, boolean>
     debridInstantAvailability: Record<string, Debrid_TorrentItemInstantAvailability>
     isLoading: boolean
     selectedTorrents: HibikeTorrent_AnimeTorrent[]
@@ -42,6 +43,7 @@ export const TorrentPreviewList = React.memo((
         isLoading,
         selectedTorrents,
         onToggleTorrent,
+        blocked,
         debridInstantAvailability,
         type,
         torrentMetadata,
@@ -100,6 +102,7 @@ export const TorrentPreviewList = React.memo((
                                 episode={item.episode}
                                 isSpoiler={isSpoiler}
                                 metadata={torrentMetadata?.[item.torrent.infoHash!]?.metadata}
+                                debridBlocked={blocked?.[item.torrent.infoHash?.toLowerCase() ?? ""]}
                                 debridCached={((type === "download" || type === "debridstream-select" || type === "debridstream-select-file") && !!item.torrent.infoHash && !!debridInstantAvailability[item.torrent.infoHash])}
                                 isSelected={selectedTorrents.findIndex(n => n.infoHash === item.torrent!.infoHash) !== -1}
                                 onClick={() => onToggleTorrent(item.torrent!)}

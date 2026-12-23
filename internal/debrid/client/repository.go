@@ -152,7 +152,7 @@ func (r *Repository) InitializeProvider(settings *models.DebridSettings) error {
 	case "torbox":
 		r.provider = mo.Some(torbox.NewTorBox(r.logger))
 	case "realdebrid":
-		r.provider = mo.Some(realdebrid.NewRealDebrid(r.logger))
+		r.provider = mo.Some(realdebrid.NewRealDebrid(r.logger, r.recordBlockedTorrent))
 	case "alldebrid":
 		r.provider = mo.Some(alldebrid.NewAllDebrid(r.logger))
 	case "premiumize":

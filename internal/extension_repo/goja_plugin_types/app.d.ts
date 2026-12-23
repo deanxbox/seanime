@@ -4177,6 +4177,7 @@ declare namespace $app {
         /**
          * Debrid instant availability
          */
+        debridBlocked?: Record<string, boolean>;
         debridInstantAvailability?: Record<string, Debrid_TorrentItemInstantAvailability>;
         /**
          * Animap media

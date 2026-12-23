@@ -563,7 +563,15 @@ type OnlinestreamMapping struct {
 // |       Debrid        |
 // +---------------------+
 
+type DebridBlockedTorrent struct {
+	Provider  string `gorm:"primaryKey"`
+	Hash      string `gorm:"primaryKey"`
+	ExpiresAt time.Time
+}
+
 type DebridSettings struct {
+	ShowBlocked bool `json:"showBlocked"`
+	CachedOnly  bool `json:"cachedOnly"`
 	BaseModel
 	Enabled  bool   `gorm:"column:enabled" json:"enabled"`
 	Provider string `gorm:"column:provider" json:"provider"`

@@ -39,6 +39,7 @@ export function useSaveDebridSettings() {
         mutationKey: [API_ENDPOINTS.DEBRID.SaveDebridSettings.key],
         onSuccess: async () => {
             await qc.invalidateQueries({ queryKey: [API_ENDPOINTS.DEBRID.GetDebridSettings.key] })
+            await qc.invalidateQueries({ queryKey: [API_ENDPOINTS.TORRENT_SEARCH.SearchTorrent.key] })
             await qc.invalidateQueries({ queryKey: [API_ENDPOINTS.STATUS.GetStatus.key] })
         },
     })
@@ -147,6 +148,8 @@ export function useDebridGetTorrentFilePreviews(variables: Partial<DebridGetTorr
         method: API_ENDPOINTS.DEBRID.DebridGetTorrentFilePreviews.methods[0],
         queryKey: [API_ENDPOINTS.DEBRID.DebridGetTorrentFilePreviews.key, variables?.torrent?.infoHash],
         data: variables as DebridGetTorrentFilePreviews_Variables,
+        retry: false,
+        muteError: true,
         enabled: enabled,
         gcTime: 0,
     })

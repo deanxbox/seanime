@@ -40,7 +40,7 @@ export function DebridStreamFileSelectionModal(props: DebridStreamFileSelectionM
 
     const { selectedDebridService } = useSelectedDebridService()
 
-    const { data: previews, isLoading } = useDebridGetTorrentFilePreviews({
+    const { data: previews, isLoading, error } = useDebridGetTorrentFilePreviews({
         torrent: selectedTorrent!,
         media: entry.media,
         episodeNumber: torrentSearchStreamEpisode?.episodeNumber,
@@ -48,7 +48,19 @@ export function DebridStreamFileSelectionModal(props: DebridStreamFileSelectionM
 
     const { setAutoPlayTorrent } = useAutoPlaySelectedTorrent()
 
-    const { handleStreamSelection } = useHandleStartDebridStream()
+    const { handleStreamSelection, handleAutoSelectStream } = useHandleStartDebridStream()
+
+    React.useEffect(() => {
+        if (error?.response?.status !== 451 || !selectedTorrent || !torrentSearchStreamEpisode?.aniDBEpisode) return
+        handleAutoSelectStream({
+            mediaId: entry.mediaId,
+            aniDBEpisode: torrentSearchStreamEpisode.aniDBEpisode,
+            episodeNumber: torrentSearchStreamEpisode.episodeNumber,
+        })
+        setSelectedTorrent(undefined)
+        setSelectedFileIdx("")
+        setter(undefined)
+    }, [error])
 
     function onStream(selectedFileId: string) {
         if (selectedFileId == "" || !selectedTorrent || !torrentSearchStreamEpisode || !torrentSearchStreamEpisode.aniDBEpisode) return
@@ -142,7 +154,7 @@ export function DebridStreamFileSelectionModal(props: DebridStreamFileSelectionM
         >
             <VaulContent className="max-w-5xl mx-auto">
                 <AppLayoutStack className="mt-4 p-3 lg:p-6">
-                    {(isLoading || previews?.length === 1) ? <LoadingSpinner
+                    {error && error.response?.status !== 451 ? <p role="alert">{error.response?.data?.error || error.message}</p> : (isLoading || error || previews?.length === 1) ? <LoadingSpinner
                         title={previews?.length === 1 ? "Launching stream..." : "Fetching torrent info..."}
                     /> : (
                         <AppLayoutStack className="mt-4">

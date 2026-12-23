@@ -3968,6 +3968,8 @@ export type Models_ChapterDownloadQueueItem = {
  * - Package: models
  */
 export type Models_DebridSettings = {
+    showBlocked: boolean
+    cachedOnly: boolean
     enabled: boolean
     provider: string
     apiKey: string
@@ -5412,6 +5414,7 @@ export type Torrent_SearchData = {
     /**
      * Debrid instant availability
      */
+    debridBlocked?: Record<string, boolean>
     debridInstantAvailability?: Record<string, Debrid_TorrentItemInstantAvailability>
     /**
      * Animap media

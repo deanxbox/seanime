@@ -127,24 +127,32 @@ export function TorrentSearchContainer({ type, entry }: { type: TorrentSelection
         }
     }, [searchType, entry.media?.title])
 
+    const settings = serverStatus?.debridSettings
+    const debridSearch = settings?.enabled && (type === "debridstream-select" || type === "debridstream-select-file")
+    const blocked = debridSearch && settings?.provider === "realdebrid" ? data?.debridBlocked : undefined
+    const cachedOnly = debridSearch && settings?.cachedOnly && (settings.provider === "torbox" || settings.provider === "premiumize")
+    const debridInstantAvailability = React.useMemo(() => settings?.enabled ? data?.debridInstantAvailability ?? {} : {},
+        [data?.debridInstantAvailability, settings?.enabled])
+    const visible = React.useCallback((hash?: string) => {
+        if (cachedOnly) return !!hash && !!(debridInstantAvailability[hash] || debridInstantAvailability[hash.toLowerCase()])
+        return !hash || !blocked?.[hash.toLowerCase()] || !!settings?.showBlocked
+    }, [cachedOnly, debridInstantAvailability, blocked, settings?.showBlocked])
+
     const torrents = React.useMemo(() => {
-        return [...(data?.torrents ?? [])].sort((a, b) => {
+        return (data?.torrents ?? []).filter(t => visible(t.infoHash)).sort((a, b) => {
             if (a.isBestRelease && !b.isBestRelease) return -1
             if (!a.isBestRelease && b.isBestRelease) return 1
             return 0
         })
-    }, [data?.torrents])
+    }, [data?.torrents, visible])
 
     const previews = React.useMemo(() => {
-        return [...(data?.previews ?? [])].sort((a, b) => {
+        return (data?.previews ?? []).filter(p => visible(p.torrent?.infoHash)).sort((a, b) => {
             if (a.torrent?.isBestRelease && !b.torrent?.isBestRelease) return -1
             if (!a.torrent?.isBestRelease && b.torrent?.isBestRelease) return 1
             return 0
         })
-    }, [data?.previews])
-
-    const debridInstantAvailability = React.useMemo(() => serverStatus?.debridSettings?.enabled ? data?.debridInstantAvailability ?? {} : {},
-        [data?.debridInstantAvailability, serverStatus?.debridSettings?.enabled])
+    }, [data?.previews, visible])
 
     /**
      * Select torrent
@@ -522,10 +530,18 @@ export function TorrentSearchContainer({ type, entry }: { type: TorrentSelection
                                 <TorrentSearchTorrentStreamBatchHistory
                                     type={type}
                                     entry={entry}
+                                    visible={visible}
+                                    blocked={blocked}
                                     debridInstantAvailability={debridInstantAvailability}
                                     isSpoiler={spoiler.isSpoiler}
                                 />}
 
+                            {!isLoading && !!data?.torrents?.length && !torrents.length && (
+                                <p className="text-sm text-[--muted]" role="status">
+                                    {cachedOnly ? "No releases were confirmed cached." : "Real-Debrid blocked all matching releases."}
+                                    {" "}You can change the filter in Debrid settings.
+                                </p>
+                            )}
                             {hasOneWarning && <LuffyError />}
                             {isError && !hasOneWarning && (
                                 <LuffyError
@@ -563,6 +579,7 @@ export function TorrentSearchContainer({ type, entry }: { type: TorrentSelection
                                         isLoading={isLoading}
                                         selectedTorrents={selectedTorrents}
                                         onToggleTorrent={handleToggleTorrent}
+                                        blocked={blocked}
                                         debridInstantAvailability={debridInstantAvailability}
                                         type={type}
                                         torrentMetadata={data?.torrentMetadata}
@@ -588,6 +605,7 @@ export function TorrentSearchContainer({ type, entry }: { type: TorrentSelection
                                         isFetching={isFetching}
                                         selectedTorrents={selectedTorrents}
                                         onToggleTorrent={handleToggleTorrent}
+                                        blocked={blocked}
                                         debridInstantAvailability={debridInstantAvailability}
                                         animeMetadata={data?.animeMetadata}
                                         torrentMetadata={data?.torrentMetadata}
@@ -640,9 +658,11 @@ function formatRetryTime(seconds: number | undefined) {
     return `${minutes}m ${remaining}s`
 }
 
-function TorrentSearchTorrentStreamBatchHistory({ entry, type, debridInstantAvailability, isSpoiler }: {
+function TorrentSearchTorrentStreamBatchHistory({ entry, type, visible, blocked, debridInstantAvailability, isSpoiler }: {
     entry: Anime_Entry | undefined,
     type: TorrentSelectionType,
+    visible: (hash?: string) => boolean
+    blocked?: Record<string, boolean>
     debridInstantAvailability: Record<string, Debrid_TorrentItemInstantAvailability>,
     isSpoiler: boolean
 }) {
@@ -656,7 +676,7 @@ function TorrentSearchTorrentStreamBatchHistory({ entry, type, debridInstantAvai
     const setTorrentSearch = useSetAtom(__torrentSearch_selectionAtom)
     const { setAutoPlayTorrent } = useAutoPlaySelectedTorrent()
 
-    if (!batchHistory?.torrent || !entry) return null
+    if (!batchHistory?.torrent || !entry || !visible(batchHistory.torrent.infoHash)) return null
 
     return (
         <AppLayoutStack>
@@ -667,6 +687,7 @@ function TorrentSearchTorrentStreamBatchHistory({ entry, type, debridInstantAvai
                 metadata={batchHistory?.metadata}
                 media={entry.media}
                 episode={undefined}
+                debridBlocked={blocked?.[batchHistory.torrent.infoHash?.toLowerCase() ?? ""]}
                 debridCached={((type === "download" || type === "debridstream-select" || type === "debridstream-select-file") && !!batchHistory.torrent.infoHash && !!debridInstantAvailability[batchHistory.torrent.infoHash])}
                 isSpoiler={isSpoiler}
                 isSelected={false}

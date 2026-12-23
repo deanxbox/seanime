@@ -28,9 +28,10 @@ export const TorrentList = ({ children }: { children?: React.ReactNode }) => {
     )
 }
 
-export const TorrentListItem = ({ torrent, metadata, debridCached, onClick, isSelected, episode, media, overrideProps, extensionName, isSpoiler }: {
+export const TorrentListItem = ({ torrent, metadata, debridBlocked, debridCached, onClick, isSelected, episode, media, overrideProps, extensionName, isSpoiler }: {
     torrent: HibikeTorrent_AnimeTorrent,
     metadata: Habari_Metadata | undefined,
+    debridBlocked?: boolean
     debridCached: boolean | undefined,
     episode: Anime_Episode | undefined,
     media: AL_BaseAnime | undefined,
@@ -61,6 +62,7 @@ export const TorrentListItem = ({ torrent, metadata, debridCached, onClick, isSe
             onClick={onClick}
         >
             <div className="flex flex-wrap gap-2 items-center lg:absolute bottom-0 left-0 right-0">
+                {debridBlocked && <Badge className="bg-red-800 text-white">Blocked by Real-Debrid</Badge>}
                 {torrent.isBestRelease && (
                     <Badge
                         className="rounded-[--radius-md] text-[0.8rem] bg-pink-800 border-transparent border"

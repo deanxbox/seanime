@@ -9,6 +9,7 @@ import (
 	"seanime/internal/database/models"
 	debrid_client "seanime/internal/debrid/client"
 	"seanime/internal/debrid/debrid"
+	"seanime/internal/debrid/realdebrid"
 	"seanime/internal/events"
 	hibiketorrent "seanime/internal/extension/hibike/torrent"
 
@@ -405,6 +406,9 @@ func (h *Handler) HandleDebridGetTorrentFilePreviews(c echo.Context) error {
 		Media:          b.Media,
 		AbsoluteOffset: absoluteOffset,
 	})
+	if errors.Is(err, realdebrid.ErrFileBlocked) {
+		return h.RespondWithStatusError(c, http.StatusUnavailableForLegalReasons, err)
+	}
 	if err != nil {
 		return h.RespondWithError(c, err)
 	}
